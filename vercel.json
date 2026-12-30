@@ -1,1 +1,1 @@
-{"functions":{"api/render.py":{"maxDuration":300,"memory":2048},"api/guides.py":{"maxDuration":60}}}
+{"functions":{"api/guides.py":{"maxDuration":60},"api/render.py":{"includeFiles":"api/fonts/**","maxDuration":300,"memory":2048}}}
