@@ -92,37 +92,48 @@ def load_img(url):
         raw,_=fetch(url,20); return Image.open(io.BytesIO(raw)).convert("RGB")
     except Exception:
         return Image.new("RGB",(1280,720),(164,19,60))
-def slide(img,title,big,why,idx,total,accent=(164,19,60)):
-    bg=img.copy(); bg.thumbnail((1600,1600))
-    scale=max(W/bg.width,H/bg.height); bg=bg.resize((int(bg.width*scale),int(bg.height*scale)))
-    x=(bg.width-W)//2; y=(bg.height-H)//2; bg=bg.crop((x,y,x+W,y+H)).filter(ImageFilter.GaussianBlur(45))
-    bg=ImageEnhance.Brightness(bg).enhance(0.55)
+def _crop_aspect(img,asp):
+    w,h=img.size
+    if w/h>asp:
+        cw=int(h*asp); x=(w-cw)//2; return img.crop((x,0,x+cw,h))
+    ch=int(w/asp); y=max(0,(h-ch)//2); return img.crop((0,y,w,y+ch))
+def _enhance(img,size):
+    out=img.resize(size,Image.LANCZOS)
+    out=ImageEnhance.Color(out).enhance(1.04)
+    out=ImageEnhance.Contrast(out).enhance(1.03)
+    return out.filter(ImageFilter.UnsharpMask(radius=2,percent=85,threshold=3))
+def slide(img,title,big,why,idx,total,accent=(164,19,60),match=""):
+    """Full-width outfit image (1080x1320 crop, ~1.8x upscale from 1280x720 source),
+    big color name in top band, caption in bottom band. Text never over face/shoes."""
+    bg=_crop_aspect(img,W/H).resize((W,H),Image.LANCZOS).filter(ImageFilter.GaussianBlur(55))
+    bg=ImageEnhance.Brightness(bg).enhance(0.42)
+    fg=_enhance(_crop_aspect(img,1080/1280),(1080,1280))
+    bg.paste(fg,(0,260))
     d=ImageDraw.Draw(bg,"RGBA")
-    # brand top
-    d.rounded_rectangle([40,36,430,104],34,fill=(255,255,255,235))
-    d.text((70,52),"Shoe Match",font=font(40),fill=accent)
-    d.text((W-40,52),f"{idx}/{total}",font=font(36),fill=(255,255,255),anchor="ra")
-    # title
-    y=140
-    for line in wrap(d,title,font(52),W-120)[:3]:
-        d.text((W//2,y),line,font=font(52),fill=(255,255,255),anchor="ma",stroke_width=2,stroke_fill=(0,0,0,160)); y+=64
-    # image card full width, uncropped 16:9
-    card=img.copy(); card.thumbnail((1000,1000)); cw=1000; ch=int(card.height*cw/card.width); card=card.resize((cw,ch))
-    cy=430
-    d.rounded_rectangle([34,cy-6,W-34,cy+ch+6],28,fill=(255,255,255,255))
-    bg.paste(card,(40,cy))
-    # big color name below card (never over shoes)
-    y=cy+ch+56
-    for line in wrap(d,big,font(96),W-100)[:2]:
-        d.text((W//2,y),line,font=font(96),fill=(255,255,255),anchor="ma",stroke_width=3,stroke_fill=(0,0,0,180)); y+=112
-    y+=8
-    for line in wrap(d,why,font(44,False),W-140)[:3]:
-        d.text((W//2,y),line,font=font(44,False),fill=(255,240,245),anchor="ma",stroke_width=2,stroke_fill=(0,0,0,160)); y+=56
-    # progress dots
+    # top band: brand + counter + big color name
+    d.rounded_rectangle([36,30,392,96],33,fill=(255,255,255,238))
+    d.text((64,44),"Shoe Match",font=font(38),fill=accent)
+    d.text((W-44,44),f"{idx}/{total}",font=font(38),fill=(255,255,255),anchor="ra")
+    name=big.upper(); sz=104
+    while sz>56 and d.textlength(name,font=font(sz))>W-80: sz-=6
+    lines=wrap(d,name,font(sz),W-80)[:2]
+    y=118 if len(lines)==1 else 104
+    for line in lines:
+        d.text((W//2,y),line,font=font(sz),fill=(255,255,255),anchor="ma",stroke_width=2,stroke_fill=(0,0,0,140)); y+=sz+8
+    # bottom band below image: "Red Dress + Nude Shoes = Best Match" + why (shoes never covered)
+    y=1572
+    if match:
+        sz=58
+        while sz>40 and d.textlength(match,font=font(sz))>W-70: sz-=4
+        for line in wrap(d,match,font(sz),W-70)[:2]:
+            d.text((W//2,y),line,font=font(sz),fill=(255,214,90),anchor="ma",stroke_width=2,stroke_fill=(0,0,0,160)); y+=sz+10
+        y+=4
+    for line in wrap(d,why,font(42,False),W-110)[:2]:
+        d.text((W//2,y),line,font=font(42,False),fill=(255,255,255),anchor="ma",stroke_width=1,stroke_fill=(0,0,0,140)); y+=52
     for i in range(total):
         cx=W//2-(total-1)*26+i*52
-        d.ellipse([cx-11,H-132,cx+11,H-110],fill=(255,255,255,255) if i<idx else (255,255,255,90))
-    d.text((W//2,H-92),"shoematch.io",font=font(34),fill=(255,255,255),anchor="ma")
+        d.ellipse([cx-11,1792,cx+11,1814],fill=(255,255,255,255) if i<idx else (255,255,255,90))
+    d.text((W//2,1832),"shoematch.io",font=font(36),fill=(255,255,255),anchor="ma")
     return bg
 def end_slide(title):
     bg=Image.new("RGB",(W,H),(164,19,60)); d=ImageDraw.Draw(bg,"RGBA")
@@ -185,6 +196,26 @@ def compress_to_cap(src,tmp,log=lambda s:None):
         if os.path.getsize(out)<=CAP_BYTES: return out
     return best or src
 
+def upload_blob(data,pathname):
+    """Upload MP4 to Vercel Blob (free tier) -> public URL. Needs BLOB_READ_WRITE_TOKEN env
+    (auto-added when a Blob store is connected to the Vercel project)."""
+    token=os.environ.get("BLOB_READ_WRITE_TOKEN","")
+    if not token: return None
+    url="https://blob.vercel-storage.com/?pathname="+urllib.parse.quote(pathname)
+    req=urllib.request.Request(url,data=data,method="PUT",headers={
+        "authorization":"Bearer "+token,"x-api-version":"10",
+        "x-vercel-blob-access":"public","x-content-type":"video/mp4",
+        "x-add-random-suffix":"1","x-cache-control-max-age":"2592000"})
+    with urllib.request.urlopen(req,timeout=120) as r:
+        return json.loads(r.read())["url"]
+
+def outfit_name(title):
+    t=title.strip().rstrip("?")
+    m=re.search(r"(?:go with|wear with|pair with)\s+(?:a\s+|an\s+|the\s+)?(.+)$",t,re.I)
+    if m: return m.group(1).strip().title()
+    m=re.search(r"shoes for\s+(?:a\s+|an\s+|the\s+)?(.+)$",t,re.I)
+    if m: return m.group(1).strip().title()
+    return t[:34]
 def render(guide,log=lambda s:None):
     colors=guide["colors"][:8]
     if not colors: raise ValueError("No color sections found in this guide")
@@ -193,6 +224,7 @@ def render(guide,log=lambda s:None):
                    "why":guide["title"],"voice":f"{guide['title']}. Here are {len(colors)} shoe colors that work."})
     for i,c in enumerate(colors,1):
         scenes.append({"img":c["image"],"big":f"{i}. {c['name']}","why":c["why"],
+                       "match":f"{outfit_name(guide['title'])} + {c['name']} = Best Match",
                        "voice":f"Number {i}, {c['name']}. {c['why']}"})
     for a in guide.get("avoid",[]):
         scenes.append({"img":a["image"],"big":"Colors to Avoid","why":a["why"],"voice":f"Colors to avoid. {a['why']}"})
@@ -203,14 +235,14 @@ def render(guide,log=lambda s:None):
         aud=os.path.join(tmp,f"a{i}.mp3"); voice_used=tts(sc["voice"],aud)
         dur=max(2.6,duration(aud)+0.45)
         if sc.get("end"): im=end_slide(guide["title"])
-        else: im=slide(load_img(sc["img"]),guide["title"],sc["big"],sc["why"],i+1,len(scenes))
+        else: im=slide(load_img(sc["img"]),guide["title"],sc["big"],sc["why"],i+1,len(scenes),match=sc.get("match",""))
         png=os.path.join(tmp,f"s{i}.png"); im.save(png,optimize=True)
-        clip=os.path.join(tmp,f"c{i}.mp4"); frames=int(dur*25)
-        vf=(f"scale=1188:2112,zoompan=z='min(1+0.0009*on,1.09)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-            f":d={frames}:s={W}x{H}:fps=25,fade=t=in:st=0:d=0.35,fade=t=out:st={dur-0.35:.2f}:d=0.35,format=yuv420p")
-        r=subprocess.run([ffmpeg_bin(),"-y","-loop","1","-i",png,"-i",aud,"-vf",vf,
-            "-af","apad,atrim=0:"+f"{dur:.2f}","-t",f"{dur:.2f}","-c:v","libx264","-preset","veryfast","-crf","29",
-            "-c:a","aac","-b:a","96k","-ar","44100","-ac","2",clip],capture_output=True,text=True,timeout=240)
+        clip=os.path.join(tmp,f"c{i}.mp4"); frames=int(dur*30)
+        vf=(f"scale=1188:2112:flags=lanczos,crop={W}:{H}:x='(iw-ow)/2':y='(ih-oh)*(0.35+0.3*t/{dur:.2f})',fps=30,"
+            f"fade=t=in:st=0:d=0.3,fade=t=out:st={dur-0.3:.2f}:d=0.3,format=yuv420p")
+        r=subprocess.run([ffmpeg_bin(),"-y","-loop","1","-framerate","30","-i",png,"-i",aud,"-vf",vf,
+            "-af","apad,atrim=0:"+f"{dur:.2f}","-t",f"{dur:.2f}","-c:v","libx264","-preset","medium","-crf","19","-profile:v","high","-level","4.1",
+            "-c:a","aac","-b:a","128k","-ar","44100","-ac","2",clip],capture_output=True,text=True,timeout=240)
         if r.returncode: raise RuntimeError("ffmpeg scene failed: "+r.stderr[-400:])
         clips.append(clip)
     lst=os.path.join(tmp,"list.txt"); open(lst,"w").write("\n".join(f"file '{c}'" for c in clips))
@@ -218,7 +250,6 @@ def render(guide,log=lambda s:None):
     r=subprocess.run([ffmpeg_bin(),"-y","-f","concat","-safe","0","-i",lst,"-c","copy","-movflags","+faststart",out],
                      capture_output=True,text=True,timeout=120)
     if r.returncode: raise RuntimeError("concat failed: "+r.stderr[-400:])
-    out=compress_to_cap(out,tmp,log)
     data=open(out,"rb").read()
     names=", ".join(c["name"] for c in colors)
     meta={"title":f"{guide['title']} | {len(colors)} Best Shoe Colors #shorts",
