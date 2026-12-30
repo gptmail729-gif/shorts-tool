@@ -1,0 +1,72 @@
+<!DOCTYPE html><html lang="bn"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shoe Match Shorts Tool</title><style>
+:root{--bg:#0f0a14;--card:#1c1426;--tx:#f6eef7;--mut:#b9a8c4;--bd:#3a2a4d;--acc:#e0356b}
+body.day{--bg:#fdf7f2;--card:#fff;--tx:#2a1622;--mut:#7a5a6d;--bd:#f0d9e2;--acc:#a4133c}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:radial-gradient(900px 500px at 80% -10%,#a4133c55,transparent),var(--bg);color:var(--tx);padding:18px;transition:.3s}
+.wrap{max-width:880px;margin:auto}.top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+h1{font-size:28px;margin:6px 0}.sub{color:var(--mut)}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:18px;padding:20px;margin:16px 0;box-shadow:0 12px 40px #0003}
+label{display:block;font-weight:700;margin:14px 0 6px}select,input,textarea{width:100%;padding:13px;border-radius:12px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);font-size:16px}
+button{border-radius:12px;padding:13px 20px;font-size:16px;font-weight:800;cursor:pointer;background:var(--card);color:var(--tx);border:1px solid var(--bd)}
+.primary{background:linear-gradient(135deg,var(--acc),#ff7a59);color:#fff;width:100%;font-size:19px;padding:17px;margin-top:18px;border:0}
+.primary:disabled{opacity:.55}.bar{height:12px;background:var(--bd);border-radius:99px;overflow:hidden;margin:14px 0;display:none}
+.bar i{display:block;height:100%;width:5%;background:linear-gradient(90deg,var(--acc),#ff7a59);transition:width .6s}
+video{width:min(340px,100%);border-radius:16px;display:block;margin:auto;background:#000}
+pre{white-space:pre-wrap;background:var(--bg);border:1px solid var(--bd);border-radius:12px;padding:14px;font-size:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row button{flex:1}.mut{color:var(--mut);font-size:14px;line-height:1.6}
+#result{display:none}#msg{margin-top:12px;font-weight:700}
+</style></head><body><div class="wrap">
+<div class="top"><div><h1>🎬 Shoe Match Shorts</h1><div class="sub">Image-slide Short/Reel বানাও — phone/PC, install লাগবে না</div></div>
+<button id="theme">☀️ Day</button></div>
+<div class="card">
+<label>Guide বাছো (shoematch.io থেকে)</label>
+<input id="search" placeholder="🔍 খুঁজো… যেমন red dress">
+<select id="guide" size="6"><option>Loading guides…</option></select>
+<label>অথবা guide link paste করো</label>
+<input id="url" placeholder="https://shoematch.io/what-color-shoes-go-with-red-dress/">
+<details><summary style="cursor:pointer;font-weight:700;margin-top:16px">✍️ Manual mode (নিজের রঙ + ছবি)</summary>
+<label>Title</label><input id="mtitle" placeholder="What Color Shoes Go With a Red Dress?">
+<label>প্রতি লাইনে: রঙ | কেন ভালো | ছবির link</label>
+<textarea id="manual" rows="5" placeholder="Nude Shoes | Safest, most flattering choice. | https://…/nude.webp"></textarea></details>
+<button class="primary" id="go">🎬 Video বানাও</button>
+<div class="bar" id="bar"><i id="fill"></i></div><div id="msg"></div>
+<p class="mut">⏱️ Render-এ সাধারণত ১–৩ মিনিট। একবারে একটা video। 1080×1920 MP4, voice + caption সহ। Download করে YouTube Shorts / Facebook Reels-এ নিজে upload করো — tool কোথাও upload করে না।</p>
+</div>
+<div class="card" id="result"><h2>✅ তৈরি!</h2><video id="vid" controls playsinline></video>
+<p id="meta" class="mut"></p>
+<div class="row"><button id="dl">⬇️ MP4 Download</button><button id="copy">📋 Title+Description Copy</button></div>
+<pre id="desc"></pre></div>
+</div><script>
+const $=id=>document.getElementById(id);
+if(localStorage.smTheme==='day')document.body.classList.add('day');
+const tb=()=>$('theme').textContent=document.body.classList.contains('day')?'🌙 Night':'☀️ Day';tb();
+$('theme').onclick=()=>{document.body.classList.toggle('day');localStorage.smTheme=document.body.classList.contains('day')?'day':'night';tb()};
+let guides=[],blobUrl='',copyText='';
+fetch('/api/guides').then(r=>r.json()).then(d=>{guides=d.guides||[];fill('')}).catch(()=>{$('guide').innerHTML='<option value="">Guide list আসেনি — link paste করো</option>'});
+function fill(q){const list=guides.filter(g=>g.title.toLowerCase().includes(q.toLowerCase())).slice(0,80);
+ $('guide').innerHTML=list.map(g=>'<option value="'+g.url+'">'+g.title+'</option>').join('')||'<option value="">পাওয়া যায়নি</option>'}
+$('search').oninput=e=>fill(e.target.value);
+$('guide').onchange=e=>{$('url').value=e.target.value};
+$('go').onclick=async()=>{
+ const manual=$('manual').value.trim(),url=$('url').value.trim()||$('guide').value;
+ if(!manual&&!url){$('msg').textContent='⚠️ আগে guide বাছো বা link দাও';return}
+ $('go').disabled=true;$('result').style.display='none';$('bar').style.display='block';
+ let p=5;const stages=['ছবি আনা হচ্ছে…','Voice বানানো হচ্ছে…','Slide সাজানো হচ্ছে…','Video render হচ্ছে…','প্রায় শেষ…'];
+ const tick=setInterval(()=>{p=Math.min(92,p+Math.random()*4);$('fill').style.width=p+'%';
+   $('msg').textContent='⏳ '+stages[Math.min(stages.length-1,Math.floor(p/22))]+' '+Math.floor(p)+'%'},900);
+ try{
+  const r=await fetch('/api/render',{method:'POST',headers:{'content-type':'application/json'},
+   body:JSON.stringify(manual?{manual,title:$('mtitle').value}:{url})});
+  const d=await r.json(); if(!r.ok)throw new Error(d.error||'Render failed');
+  const bytes=Uint8Array.from(atob(d.mp4),c=>c.charCodeAt(0));
+  blobUrl=URL.createObjectURL(new Blob([bytes],{type:'video/mp4'}));
+  $('vid').src=blobUrl;$('result').style.display='block';
+  $('meta').textContent=d.duration+'s · '+(d.bytes/1048576).toFixed(1)+' MB · '+d.scenes+' scene · voice: '+d.voice;
+  copyText=d.title+'\n\n'+d.description+'\n\nTags: '+d.tags.join(', ');
+  $('desc').textContent=copyText;$('msg').textContent='✅ হয়ে গেছে!';
+ }catch(e){$('msg').textContent='❌ '+e.message+' — আবার চেষ্টা করো'}
+ clearInterval(tick);$('fill').style.width='100%';$('go').disabled=false;
+};
+$('dl').onclick=()=>{const a=document.createElement('a');a.href=blobUrl;a.download='shoe-match-short.mp4';a.click()};
+$('copy').onclick=async()=>{await navigator.clipboard.writeText(copyText);$('copy').textContent='✅ Copied!'};
+</script></body></html>
