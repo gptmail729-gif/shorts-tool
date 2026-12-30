@@ -1,0 +1,202 @@
+"""Image-slide Short engine: guide URL -> 1080x1920 MP4. No presenter."""
+import io, os, re, json, math, html, struct, subprocess, tempfile, urllib.request, urllib.parse
+from html.parser import HTMLParser
+from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance
+
+W,H=1080,1920
+UA={"User-Agent":"Mozilla/5.0 (compatible; ShoeMatchShorts/1.0)"}
+def fetch(url,timeout=30):
+    req=urllib.request.Request(url,headers=UA)
+    with urllib.request.urlopen(req,timeout=timeout) as r: return r.read(),r.headers.get_content_type()
+def clean(s): return re.sub(r"\s+"," ",html.unescape(re.sub(r"<[^>]+>"," ",s or ""))).strip()
+def first_sentence(s,n=110):
+    s=clean(s); m=re.split(r"(?<=[.!?])\s+",s); out=m[0] if m else s
+    return out[:n].rstrip(" ,;") + ("…" if len(out)>n else "")
+
+class GuideParser(HTMLParser):
+    def __init__(self):
+        super().__init__(); self.h1=""; self.cur=None; self.buf=""; self.sections=[]; self.og=""
+        self.in_h=None; self.in_p=False; self.pbuf=""
+    def handle_starttag(self,t,a):
+        d=dict(a)
+        if t=="meta" and d.get("property")=="og:image": self.og=d.get("content","")
+        if t in ("h1","h2","h3"): self.in_h=t; self.buf=""
+        if t=="p" and self.cur is not None: self.in_p=True; self.pbuf=""
+        if t=="img" and self.cur is not None and not self.cur.get("image"):
+            src=d.get("src") or d.get("data-src") or ""
+            if src and "logo" not in src.lower(): self.cur["image"]=src
+    def handle_endtag(self,t):
+        if t==self.in_h:
+            txt=clean(self.buf)
+            if t=="h1" and not self.h1: self.h1=txt
+            if t=="h3" and txt:
+                self.cur={"name":txt,"why":"","image":""}; self.sections.append(self.cur)
+            if t=="h2": self.cur=None
+            self.in_h=None
+        if t=="p" and self.in_p:
+            if self.cur is not None and not self.cur["why"]: self.cur["why"]=first_sentence(self.pbuf)
+            self.in_p=False
+    def handle_data(self,d):
+        if self.in_h: self.buf+=d
+        if self.in_p: self.pbuf+=d
+
+def parse_guide(url):
+    raw,_=fetch(url); p=GuideParser(); p.feed(raw.decode("utf-8","ignore"))
+    secs=[]
+    for s in p.sections:
+        name=re.sub(r"^\d+[.)]\s*","",s["name"]).strip()
+        low=name.lower()
+        if any(k in low for k in ["faq","question","avoid","conclusion","final","how to","tips","styling"]):
+            if "avoid" in low and s["why"]: secs.append({"name":"Colors to Avoid","why":s["why"],"image":s["image"] or p.og,"avoid":True})
+            continue
+        if len(name)>42: continue
+        secs.append({"name":name,"why":s["why"] or f"{name} works beautifully with this outfit.",
+                     "image":urllib.parse.urljoin(url,s["image"] or p.og)})
+    # dedupe, cap 8 colors + avoid
+    seen=set(); colors=[]
+    for s in secs:
+        if s.get("avoid"): continue
+        if s["name"].lower() in seen: continue
+        seen.add(s["name"].lower()); colors.append(s)
+    avoid=[s for s in secs if s.get("avoid")]
+    title=p.h1 or "Shoe Color Guide"
+    return {"title":title,"url":url,"colors":colors[:8],"avoid":avoid[:1],"hero":p.og}
+
+def guides_list():
+    raw,_=fetch("https://shoematch.io/sitemap-posts.xml")
+    urls=re.findall(r"<loc>(https://shoematch\.io/[^<]+)</loc>",raw.decode())
+    out=[]
+    for u in urls:
+        slug=u.rstrip("/").split("/")[-1]
+        if any(k in slug for k in ["shoes-go-with","shoes-to-wear","what-to-wear-with","shoe-colors","color-shoes"]):
+            out.append({"url":u,"title":slug.replace("-"," ").title()})
+    return out[:400]
+
+# ---------- slides ----------
+def font(sz,bold=True):
+    paths=["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+           "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"]
+    for p in paths:
+        if os.path.exists(p): return ImageFont.truetype(p,sz)
+    return ImageFont.load_default()
+def wrap(d,text,f,maxw):
+    words=text.split(); lines=[]; cur=""
+    for w in words:
+        t=(cur+" "+w).strip()
+        if d.textlength(t,font=f)<=maxw: cur=t
+        else: lines.append(cur); cur=w
+    if cur: lines.append(cur)
+    return lines
+def load_img(url):
+    try:
+        raw,_=fetch(url,20); return Image.open(io.BytesIO(raw)).convert("RGB")
+    except Exception:
+        return Image.new("RGB",(1280,720),(164,19,60))
+def slide(img,title,big,why,idx,total,accent=(164,19,60)):
+    bg=img.copy(); bg.thumbnail((1600,1600))
+    scale=max(W/bg.width,H/bg.height); bg=bg.resize((int(bg.width*scale),int(bg.height*scale)))
+    x=(bg.width-W)//2; y=(bg.height-H)//2; bg=bg.crop((x,y,x+W,y+H)).filter(ImageFilter.GaussianBlur(45))
+    bg=ImageEnhance.Brightness(bg).enhance(0.55)
+    d=ImageDraw.Draw(bg,"RGBA")
+    # brand top
+    d.rounded_rectangle([40,36,430,104],34,fill=(255,255,255,235))
+    d.text((70,52),"Shoe Match",font=font(40),fill=accent)
+    d.text((W-40,52),f"{idx}/{total}",font=font(36),fill=(255,255,255),anchor="ra")
+    # title
+    y=140
+    for line in wrap(d,title,font(52),W-120)[:3]:
+        d.text((W//2,y),line,font=font(52),fill=(255,255,255),anchor="ma",stroke_width=2,stroke_fill=(0,0,0,160)); y+=64
+    # image card full width, uncropped 16:9
+    card=img.copy(); card.thumbnail((1000,1000)); cw=1000; ch=int(card.height*cw/card.width); card=card.resize((cw,ch))
+    cy=430
+    d.rounded_rectangle([34,cy-6,W-34,cy+ch+6],28,fill=(255,255,255,255))
+    bg.paste(card,(40,cy))
+    # big color name below card (never over shoes)
+    y=cy+ch+56
+    for line in wrap(d,big,font(96),W-100)[:2]:
+        d.text((W//2,y),line,font=font(96),fill=(255,255,255),anchor="ma",stroke_width=3,stroke_fill=(0,0,0,180)); y+=112
+    y+=8
+    for line in wrap(d,why,font(44,False),W-140)[:3]:
+        d.text((W//2,y),line,font=font(44,False),fill=(255,240,245),anchor="ma",stroke_width=2,stroke_fill=(0,0,0,160)); y+=56
+    # progress dots
+    for i in range(total):
+        cx=W//2-(total-1)*26+i*52
+        d.ellipse([cx-11,H-132,cx+11,H-110],fill=(255,255,255,255) if i<idx else (255,255,255,90))
+    d.text((W//2,H-92),"shoematch.io",font=font(34),fill=(255,255,255),anchor="ma")
+    return bg
+def end_slide(title):
+    bg=Image.new("RGB",(W,H),(164,19,60)); d=ImageDraw.Draw(bg,"RGBA")
+    d.ellipse([-300,-300,500,500],fill=(255,255,255,28)); d.ellipse([650,1350,1400,2100],fill=(255,255,255,22))
+    d.text((W//2,620),"Full guide at",font=font(54,False),fill=(255,220,232),anchor="ma")
+    d.text((W//2,710),"shoematch.io",font=font(104),fill=(255,255,255),anchor="ma")
+    y=920
+    for line in wrap(d,title,font(46),W-160)[:3]:
+        d.text((W//2,y),line,font=font(46),fill=(255,240,245),anchor="ma"); y+=60
+    d.text((W//2,1250),"Which color would you pick?",font=font(52),fill=(255,255,255),anchor="ma")
+    d.text((W//2,1350),"Tell us in the comments",font=font(44,False),fill=(255,220,232),anchor="ma")
+    return bg
+
+def ffmpeg_bin():
+    try:
+        import imageio_ffmpeg; return imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception: return "ffmpeg"
+def duration(path):
+    r=subprocess.run([ffmpeg_bin(),"-i",path],capture_output=True,text=True)
+    m=re.search(r"Duration: (\d+):(\d+):([\d.]+)",r.stderr)
+    return int(m.group(1))*3600+int(m.group(2))*60+float(m.group(3)) if m else 4.0
+def tts(text,path):
+    """edge-tts, fallback gTTS, fallback silence. Returns voice name."""
+    try:
+        import asyncio, edge_tts
+        async def go():
+            await edge_tts.Communicate(text,"en-US-AriaNeural",rate="+8%").save(path)
+        asyncio.run(go())
+        if os.path.getsize(path)>2000: return "edge-tts Aria"
+    except Exception: pass
+    try:
+        from gtts import gTTS; gTTS(text,lang="en").save(path)
+        if os.path.getsize(path)>2000: return "gTTS"
+    except Exception: pass
+    subprocess.run([ffmpeg_bin(),"-y","-f","lavfi","-i","anullsrc=r=44100:cl=stereo","-t","3",path],capture_output=True)
+    return "silent (TTS unavailable)"
+
+def render(guide,log=lambda s:None):
+    colors=guide["colors"][:8]
+    if not colors: raise ValueError("No color sections found in this guide")
+    scenes=[]
+    scenes.append({"img":guide.get("hero") or colors[0]["image"],"big":f"{len(colors)} Shoe Colors",
+                   "why":guide["title"],"voice":f"{guide['title']}. Here are {len(colors)} shoe colors that work."})
+    for i,c in enumerate(colors,1):
+        scenes.append({"img":c["image"],"big":f"{i}. {c['name']}","why":c["why"],
+                       "voice":f"Number {i}, {c['name']}. {c['why']}"})
+    for a in guide.get("avoid",[]):
+        scenes.append({"img":a["image"],"big":"Colors to Avoid","why":a["why"],"voice":f"Colors to avoid. {a['why']}"})
+    scenes.append({"end":True,"voice":"Full guide at Shoe Match dot I O. Which color would you pick? Tell us in the comments."})
+    tmp=tempfile.mkdtemp(prefix="shorts-"); clips=[]; voice_used=""
+    for i,sc in enumerate(scenes):
+        log(f"Scene {i+1}/{len(scenes)}")
+        aud=os.path.join(tmp,f"a{i}.mp3"); voice_used=tts(sc["voice"],aud)
+        dur=max(2.6,duration(aud)+0.45)
+        if sc.get("end"): im=end_slide(guide["title"])
+        else: im=slide(load_img(sc["img"]),guide["title"],sc["big"],sc["why"],i+1,len(scenes))
+        png=os.path.join(tmp,f"s{i}.png"); im.save(png,optimize=True)
+        clip=os.path.join(tmp,f"c{i}.mp4"); frames=int(dur*25)
+        vf=(f"scale=1188:2112,zoompan=z='min(1+0.0009*on,1.09)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+            f":d={frames}:s={W}x{H}:fps=25,fade=t=in:st=0:d=0.35,fade=t=out:st={dur-0.35:.2f}:d=0.35,format=yuv420p")
+        r=subprocess.run([ffmpeg_bin(),"-y","-loop","1","-i",png,"-i",aud,"-vf",vf,
+            "-af","apad,atrim=0:"+f"{dur:.2f}","-t",f"{dur:.2f}","-c:v","libx264","-preset","veryfast","-crf","29",
+            "-c:a","aac","-b:a","96k","-ar","44100","-ac","2",clip],capture_output=True,text=True,timeout=240)
+        if r.returncode: raise RuntimeError("ffmpeg scene failed: "+r.stderr[-400:])
+        clips.append(clip)
+    lst=os.path.join(tmp,"list.txt"); open(lst,"w").write("\n".join(f"file '{c}'" for c in clips))
+    out=os.path.join(tmp,"short.mp4")
+    r=subprocess.run([ffmpeg_bin(),"-y","-f","concat","-safe","0","-i",lst,"-c","copy","-movflags","+faststart",out],
+                     capture_output=True,text=True,timeout=120)
+    if r.returncode: raise RuntimeError("concat failed: "+r.stderr[-400:])
+    data=open(out,"rb").read()
+    names=", ".join(c["name"] for c in colors)
+    meta={"title":f"{guide['title']} | {len(colors)} Best Shoe Colors #shorts",
+          "description":f"{guide['title']}\nBest shoe colors: {names}.\nFull guide: {guide['url']}\n#shorts #shoematch #outfitideas #shoecolors",
+          "tags":["shoe colors","outfit ideas","what color shoes","shoematch","fashion tips","shorts"],
+          "duration":round(duration(out),1),"bytes":len(data),"voice":voice_used,"scenes":len(scenes)}
+    return data,meta
