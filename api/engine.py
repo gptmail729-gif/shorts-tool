@@ -74,12 +74,17 @@ def guides_list():
     return out[:400]
 
 # ---------- slides ----------
+_FONT_DIR=os.path.join(os.path.dirname(os.path.abspath(__file__)),"fonts")
 def font(sz,bold=True):
-    paths=["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    # Bundled font first: Vercel has no system fonts, and PIL load_default()
+    # silently renders tiny bitmap text. Fail loud instead of shipping that.
+    name="DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+    paths=[os.path.join(_FONT_DIR,name),
+           "/usr/share/fonts/truetype/dejavu/"+name,
            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"]
     for p in paths:
         if os.path.exists(p): return ImageFont.truetype(p,sz)
-    return ImageFont.load_default()
+    raise RuntimeError("Bundled font missing: api/fonts/"+name+" — upload it with the deploy")
 def wrap(d,text,f,maxw):
     words=text.split(); lines=[]; cur=""
     for w in words:
