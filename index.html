@@ -58,15 +58,16 @@ $('go').onclick=async()=>{
   const r=await fetch('/api/render',{method:'POST',headers:{'content-type':'application/json'},
    body:JSON.stringify(manual?{manual,title:$('mtitle').value}:{url})});
   const d=await r.json(); if(!r.ok)throw new Error(d.error||'Render failed');
-  const bytes=Uint8Array.from(atob(d.mp4),c=>c.charCodeAt(0));
-  blobUrl=URL.createObjectURL(new Blob([bytes],{type:'video/mp4'}));
+  if(d.url){blobUrl=d.url}else{
+   const bytes=Uint8Array.from(atob(d.mp4),c=>c.charCodeAt(0));
+   blobUrl=URL.createObjectURL(new Blob([bytes],{type:'video/mp4'}));}
   $('vid').src=blobUrl;$('result').style.display='block';
-  $('meta').textContent=d.duration+'s · '+(d.bytes/1048576).toFixed(1)+' MB · '+d.scenes+' scene · voice: '+d.voice;
+  $('meta').textContent=d.duration+'s · '+(d.bytes/1048576).toFixed(1)+' MB · '+d.scenes+' scene · voice: '+d.voice+(d.delivery?' · '+d.delivery:'');
   copyText=d.title+'\n\n'+d.description+'\n\nTags: '+d.tags.join(', ');
   $('desc').textContent=copyText;$('msg').textContent='✅ হয়ে গেছে!';
  }catch(e){$('msg').textContent='❌ '+e.message+' — আবার চেষ্টা করো'}
  clearInterval(tick);$('fill').style.width='100%';$('go').disabled=false;
 };
-$('dl').onclick=()=>{const a=document.createElement('a');a.href=blobUrl;a.download='shoe-match-short.mp4';a.click()};
+$('dl').onclick=()=>{const a=document.createElement('a');a.href=blobUrl;a.download='shoe-match-short.mp4';a.target='_blank';a.rel='noopener';a.click()};
 $('copy').onclick=async()=>{await navigator.clipboard.writeText(copyText);$('copy').textContent='✅ Copied!'};
 </script></body></html>
