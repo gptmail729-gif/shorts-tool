@@ -160,6 +160,31 @@ def tts(text,path):
     subprocess.run([ffmpeg_bin(),"-y","-f","lavfi","-i","anullsrc=r=44100:cl=stereo","-t","3",path],capture_output=True)
     return "silent (TTS unavailable)"
 
+CAP_BYTES=3150000  # base64 JSON in Vercel ~4.5MB response: raw must stay ~<=3.15MB
+def compress_to_cap(src,tmp,log=lambda s:None):
+    """Adaptive re-encode until <=CAP. Bitrate-targeted 2-pass ladder; keeps 1080x1920 + all colors."""
+    if os.path.getsize(src)<=CAP_BYTES: return src
+    dur=max(1.0,duration(src))
+    # (target_bytes, fps, audio_kbps, preset)
+    ladder=[(3150000,25,96,"veryfast"),(3000000,24,64,"veryfast"),(2800000,20,64,"veryfast"),(2500000,15,48,"veryfast")]
+    best=None
+    for i,(target,fps,ak,preset) in enumerate(ladder):
+        vk=max(120,int(target*8/dur/1000)-ak-8)  # kbps, small mux overhead margin
+        out=os.path.join(tmp,f"small{i}.mp4"); logp=os.path.join(tmp,f"pass{i}")
+        log(f"Compressing to fit hosting limit (try {i+1}, {vk}kbps video)")
+        vf=f"fps={fps},format=yuv420p"
+        common=[ffmpeg_bin(),"-y","-i",src,"-vf",vf,"-c:v","libx264","-preset",preset,
+                "-b:v",f"{vk}k","-maxrate",f"{int(vk*1.15)}k","-bufsize",f"{vk*2}k",
+                "-x264-params","aq-mode=3:psy-rd=0.8","-passlogfile",logp]
+        r1=subprocess.run(common+["-pass","1","-an","-f","mp4",os.devnull],capture_output=True,text=True,timeout=280)
+        if r1.returncode: continue
+        r2=subprocess.run(common+["-pass","2","-c:a","aac","-b:a",f"{ak}k","-ar","44100","-ac","2",
+                                  "-movflags","+faststart",out],capture_output=True,text=True,timeout=280)
+        if r2.returncode or not os.path.exists(out): continue
+        if best is None or os.path.getsize(out)<os.path.getsize(best): best=out
+        if os.path.getsize(out)<=CAP_BYTES: return out
+    return best or src
+
 def render(guide,log=lambda s:None):
     colors=guide["colors"][:8]
     if not colors: raise ValueError("No color sections found in this guide")
@@ -193,6 +218,7 @@ def render(guide,log=lambda s:None):
     r=subprocess.run([ffmpeg_bin(),"-y","-f","concat","-safe","0","-i",lst,"-c","copy","-movflags","+faststart",out],
                      capture_output=True,text=True,timeout=120)
     if r.returncode: raise RuntimeError("concat failed: "+r.stderr[-400:])
+    out=compress_to_cap(out,tmp,log)
     data=open(out,"rb").read()
     names=", ".join(c["name"] for c in colors)
     meta={"title":f"{guide['title']} | {len(colors)} Best Shoe Colors #shorts",

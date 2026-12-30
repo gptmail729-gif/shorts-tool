@@ -15,7 +15,7 @@ class handler(BaseHTTPRequestHandler):
                     if len(p)>=3: colors.append({"name":p[0],"why":p[1],"image":p[2]})
                 guide={"title":req.get("title") or "Shoe Color Guide","url":"https://shoematch.io","colors":colors,"avoid":[],"hero":colors[0]["image"] if colors else ""}
             data,meta=render(guide)
-            if len(data)>3300000: raise ValueError(f"Video too large ({len(data)//1048576}MB) for free hosting limit; try fewer colors")
+            if len(data)>3300000: raise ValueError("Video compression failed to fit hosting limit — আবার চেষ্টা করো")
             body=json.dumps({"mp4":base64.b64encode(data).decode(),**meta}).encode(); code=200
         except Exception as e:
             body=json.dumps({"error":str(e)}).encode(); code=500
